@@ -10,7 +10,7 @@ import io
 import json
 import sqlite3
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from urllib.parse import quote, urlencode
 
@@ -328,11 +328,88 @@ def _filtered_refunds(request: Request, is_superuser: bool = False) -> tuple[lis
     return rows, view, q
 
 
+BLANK_VALUE = "__blank__"
+REFUND_TEXT_FILTERS = [("f_name", "Name", "name"), ("f_email", "Email", "email"),
+                       ("f_phone", "Phone / contact number", "phone"), ("f_funnel", "Funnel", "funnel")]
+REFUND_MULTI_FILTERS = [("ffinal", "Funnel final"), ("fgroup", "Group"), ("fbrand", "Brand"),
+                        ("fdup", "Original / Duplicate")]
+
+
+def _refund_filters(request: Request) -> dict:
+    """Refunds filters (3 Dec 2026): text boxes for name / email / phone /
+    funnel (contains, case-insensitive), a Submitted from-to date range, and
+    tick-lists for funnel final / group / brand / original-duplicate. Every
+    filter that is filled in applies at once (AND between filters, OR within
+    one tick-list); an empty filter means "no restriction"."""
+    qp = request.query_params
+    f = {key: qp.get(key, "").strip() for key, _label, _attr in REFUND_TEXT_FILTERS}
+    f["dfrom"] = qp.get("dfrom", "").strip()
+    f["dto"] = qp.get("dto", "").strip()
+    for key, _label in REFUND_MULTI_FILTERS:
+        f[key] = [v for v in qp.getlist(key)]
+    return f
+
+
+def _refund_filters_qs(f: dict) -> str:
+    parts = [f"&{k}={quote(f[k])}" for k, _l, _a in REFUND_TEXT_FILTERS if f[k]]
+    parts += [f"&{k}={quote(f[k])}" for k in ("dfrom", "dto") if f[k]]
+    for k, _label in REFUND_MULTI_FILTERS:
+        parts += [f"&{k}={quote(v)}" for v in f[k]]
+    return "".join(parts)
+
+
+def _refund_field(r, key: str) -> str:
+    return {"ffinal": r.funnel_final, "fgroup": r.community, "fbrand": r.brand, "fdup": r.dup_status}[key]
+
+
+def _apply_refund_filters(rows: list, f: dict) -> list:
+    for key, _label, attr in REFUND_TEXT_FILTERS:
+        needle = f[key].lower()
+        if needle:
+            rows = [r for r in rows if needle in str(getattr(r, attr)).lower()]
+    for key in ("dfrom", "dto"):
+        try:
+            f[key + "_d"] = date.fromisoformat(f[key]) if f[key] else None
+        except ValueError:
+            f[key + "_d"] = None
+    lo, hi = f["dfrom_d"], f["dto_d"]
+    if lo or hi:
+        def day(r):
+            return datetime.fromtimestamp(r.timestamp_ms / 1000, settings.tz).date() if r.timestamp_ms else None
+        rows = [r for r in rows if (d := day(r)) and (not lo or d >= lo) and (not hi or d <= hi)]
+    for key, _label in REFUND_MULTI_FILTERS:
+        if f[key]:
+            wanted = {("" if v == BLANK_VALUE else v) for v in f[key]}
+            rows = [r for r in rows if _refund_field(r, key) in wanted]
+    return rows
+
+
+def _refund_filter_options() -> dict:
+    """Every value that exists today for each tick-list, with counts."""
+    all_rows = load_refunds()
+    out = {}
+    for key, _label in REFUND_MULTI_FILTERS:
+        counts: dict[str, int] = {}
+        for r in all_rows:
+            v = _refund_field(r, key)
+            counts[v] = counts.get(v, 0) + 1
+        out[key] = [{"value": (v or BLANK_VALUE), "label": (v or "(blank)"), "n": n}
+                    for v, n in sorted(counts.items(), key=lambda kv: (kv[0] == "", kv[0].lower()))]
+    return out
+
+
 @app.get("/refunds", response_class=HTMLResponse)
 def refunds_list(request: Request, u: User = Depends(require_user)):
     rows, view, q = _filtered_refunds(request, is_superuser=u.is_superuser)
+    f = _refund_filters(request)
+    rows = _apply_refund_filters(rows, f)
+    active = (sum(1 for k, _l, _a in REFUND_TEXT_FILTERS if f[k]) + (1 if (f["dfrom"] or f["dto"]) else 0)
+              + sum(1 for k, _l in REFUND_MULTI_FILTERS if f[k]))
     return render(request, "refunds.html", view=view, q=q, headers=REFUND_HEADERS,
                   trigger_options=REFUND_TRIGGER_OPTIONS,
+                  f=f, filters_qs=_refund_filters_qs(f), filters_active=active,
+                  text_filters=REFUND_TEXT_FILTERS, multi_filters=REFUND_MULTI_FILTERS,
+                  filter_options=_refund_filter_options(), blank_value=BLANK_VALUE,
                   **paginate(request, rows))
 
 
@@ -343,6 +420,7 @@ def refunds_export(request: Request, u: User = Depends(require_superuser)):
     Superuser only (24 Sep 2026) -- a bulk export of names/emails/phones is
     more sensitive than viewing the same rows one at a time on screen."""
     rows, view, _ = _filtered_refunds(request, is_superuser=u.is_superuser)
+    rows = _apply_refund_filters(rows, _refund_filters(request))
     if request.query_params.get("scope") == "page":
         rows = paginate(request, rows)["rows"]
     stamp = datetime.now(settings.tz).strftime("%Y%m%d-%H%M")

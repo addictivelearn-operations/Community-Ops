@@ -47,6 +47,14 @@ tr:hover td { background:var(--hover) !important; }
 .filter-panel label { display:block; padding:4px 0; white-space:nowrap; font-size:13px; font-weight:normal; }
 .filter-panel hr { border:none; border-top:1px solid var(--line); margin:4px 0 8px; }
 
+.filter-wide { width:720px; max-width:calc(100vw - 48px); max-height:75vh; overflow-x:hidden; }
+.filter-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); gap:10px 14px; margin-bottom:12px; }
+.filter-panel label.filter-field { display:flex; flex-direction:column; gap:3px; font-size:12.5px; white-space:normal; padding:0; min-width:0; }
+.filter-field input { font:inherit; padding:5px 7px; width:100%; box-sizing:border-box; min-width:0; }
+.filter-list b { font-size:12.5px; }
+.filter-list-box { max-height:150px; overflow:auto; border:1px solid var(--line); border-radius:8px; padding:4px 8px; margin-top:3px; }
+.filter-buttons { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+
 .badge { display:inline-block; padding:2px 8px; border-radius:10px; font-size:11.5px; color:#fff; background:var(--mute); }
 .badge.yes { background:var(--accent); } .badge.pending { background:var(--amber); } .badge.na { background:#8a94a6; }
 .badge.sent { background:var(--brand-2); } .badge.bad { background:var(--red); }

@@ -12,6 +12,9 @@ read time from the community name (store.compute_brand), and the workflow
 columns (trigger/sent_at/sent_by/result/handoff) start blank for every new
 row, same as the .gs source.
 
+Since 3 Dec 2026 run() also fills the Original / Duplicate label (app column L)
+from the sheet's column O -- see dup_labels().
+
 Since 12 Oct 2026 run() also keeps every NOT-YET-EMAILED row in step with the
 sheet (mirror_unsent): an edited value is updated, and a row the sheet no
 longer has is removed. A row that has been emailed is never touched.
@@ -26,7 +29,8 @@ from .legacy_sheets import cell, col_letter, serial_to_dt
 from .migrate import REFUNDS_MIGRATED_KEY
 from .store import delete_refund, duplicate_keys, load_refunds
 
-SOURCE_LAST_COL = 10  # A..J
+SOURCE_LAST_COL = 15  # A..O -- A..J are the form, O is "Same Email + Funnel Count" (read for column L only)
+DUP_COUNT_COL = 15    # O
 
 _FIELDS = ("name", "phone", "group", "reason", "funnel", "funnel_final", "community", "amount")
 
@@ -77,6 +81,62 @@ def _audit(action: str, target: str, detail: str) -> None:
     with get_conn() as c:
         c.execute("INSERT INTO audit_log (at, actor, action, target, detail) VALUES (?,?,?,?,?)",
                   (datetime.now(settings.tz).isoformat(), "system: refund intake", action, target, detail))
+
+
+def _count(row: list) -> int | None:
+    """Column O as a whole number, or None if blank / not a number."""
+    v = cell(row, DUP_COUNT_COL)
+    try:
+        return int(float(v))
+    except ValueError:
+        return None
+
+
+def dup_labels(by_key: dict[str, list]) -> dict[str, tuple[str, int]]:
+    """Source Key -> (label, count) for every sheet row.
+
+    Column O ("Same Email + Funnel Count") is the TOTAL number of forms the
+    same email + funnel has -- every row of a pair shows 2, not 1 then 2 --
+    so the count alone cannot say which row is the original. Rule (3 Dec 2026):
+      - count 1 (or blank)                       -> Original
+      - count > 1: the EARLIEST form of that email + final funnel stays
+        Original, every later one is Duplicate -- so exactly one valid
+        request per learner remains to be processed.
+    The group is rebuilt from the sheet itself (email + "Funnel Name Final",
+    case-insensitive), which matches column O on every row checked."""
+    groups: dict[tuple[str, str], list[tuple[int, str]]] = {}
+    for key, row in by_key.items():
+        ts_dt = _sheet_datetime(row)
+        ms = int(ts_dt.timestamp() * 1000) if ts_dt else 0
+        groups.setdefault((cell(row, 3).lower(), cell(row, 8).lower()), []).append((ms, key))
+    out: dict[str, tuple[str, int]] = {}
+    for members in groups.values():
+        members.sort()
+        for rank, (_ms, key) in enumerate(members):
+            n = _count(by_key[key])
+            if n is None:
+                n = len(members)
+            out[key] = ("Duplicate" if n > 1 and rank > 0 else "Original", n)
+    return out
+
+
+def refresh_dup_status(by_key: dict[str, list]) -> dict:
+    """Writes the Original / Duplicate label (and the count) onto every
+    refunds row, emailed or not -- it is a label, not the record of what was
+    sent. Rows not found in the sheet are left as they are."""
+    if not by_key:
+        return {"dup_updated": 0}
+    labels = dup_labels(by_key)
+    changed = 0
+    with get_conn() as c:
+        for r in load_refunds():
+            hit = labels.get(r.key)
+            if not hit or (r.dup_status, r.dup_count) == hit:
+                continue
+            c.execute("UPDATE refunds SET dup_status=?, dup_count=? WHERE id=?", (hit[0], hit[1], r.row))
+            changed += 1
+    return {"dup_updated": changed,
+            "dup_duplicates": sum(1 for v in labels.values() if v[0] == "Duplicate")}
 
 
 def run() -> dict:
@@ -130,7 +190,9 @@ def run() -> dict:
                  cell(row, 6), cell(row, 7), cell(row, 8), cell(row, 9), cell(row, 10)))
             inserted += 1
 
-    mirrored = mirror_unsent(_index(values), prune=True, cutoff=cutoff)
+    by_key = _index(values)
+    mirrored = mirror_unsent(by_key, prune=True, cutoff=cutoff)
+    dup = refresh_dup_status(by_key)
 
     if inserted or mirrored.get("updated") or mirrored.get("removed"):
         try:
@@ -141,6 +203,7 @@ def run() -> dict:
             pass
     return {"inserted": inserted, "skipped_old": skipped_old,
             "updated": mirrored.get("updated", 0), "removed": mirrored.get("removed", 0),
+            "dup_updated": dup.get("dup_updated", 0),
             **({"removal_blocked": mirrored["removal_blocked"]} if mirrored.get("removal_blocked") else {})}
 
 
@@ -232,5 +295,7 @@ def resync_unsent() -> dict:
     the course name in the Reason column for some rows). Updates only — it
     never removes a row (the automatic intake does that, with safeguards).
     A row once emailed is never touched."""
-    out = mirror_unsent(_index(_read_sheet()), prune=False)
-    return {k: out[k] for k in ("updated", "unchanged", "not_in_sheet", "skipped_sent") if k in out}
+    by_key = _index(_read_sheet())
+    out = mirror_unsent(by_key, prune=False)
+    out.update(refresh_dup_status(by_key))
+    return {k: out[k] for k in ("updated", "unchanged", "not_in_sheet", "skipped_sent", "dup_updated") if k in out}

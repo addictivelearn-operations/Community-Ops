@@ -176,6 +176,10 @@ def _connect() -> sqlite3.Connection:
 _MIGRATIONS = [
     ("course_purchases", "phone", "ALTER TABLE course_purchases ADD COLUMN phone TEXT NOT NULL DEFAULT ''"),
     ("tickets", "extraction_pending", "ALTER TABLE tickets ADD COLUMN extraction_pending INTEGER NOT NULL DEFAULT 0"),
+    # 3 Dec 2026: Original / Duplicate label for column L, worked out from the
+    # sheet's "Same Email + Funnel Count" column (O) by refund_intake.
+    ("refunds", "dup_status", "ALTER TABLE refunds ADD COLUMN dup_status TEXT NOT NULL DEFAULT ''"),
+    ("refunds", "dup_count", "ALTER TABLE refunds ADD COLUMN dup_count INTEGER NOT NULL DEFAULT 0"),
 ]
 
 

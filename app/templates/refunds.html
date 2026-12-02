@@ -1,25 +1,62 @@
 {% extends "base.html" %}
 {% block title %}Refunds · Community Ops{% endblock %}
 {% block body %}
-{% set base = "/refunds?view=" ~ view ~ "&q=" ~ (q | urlencode) %}
+{% set base = "/refunds?view=" ~ view ~ "&q=" ~ (q | urlencode) ~ filters_qs %}
 {% set here = base ~ "&page=" ~ page %}
 <h1>Community refunds <span class="mute small">— "Community Refund" tab</span></h1>
 <div class="tabs">
-  <a href="/refunds?view=open&q={{ q | urlencode }}" class="{{ 'on' if view == 'open' }}">Not yet emailed</a>
-  <a href="/refunds?view=sent&q={{ q | urlencode }}" class="{{ 'on' if view == 'sent' }}">Emailed</a>
-  <a href="/refunds?view=all&q={{ q | urlencode }}" class="{{ 'on' if view == 'all' }}">All</a>
-  {% if view == 'stale' %}<a href="/refunds?view=stale&q={{ q | urlencode }}" class="on" title="Not-yet-emailed rows whose Source Key no longer has a matching row in Refund_Clean">Not in Refund_Clean</a>{% endif %}
+  <a href="/refunds?view=open&q={{ q | urlencode }}{{ filters_qs }}" class="{{ 'on' if view == 'open' }}">Not yet emailed</a>
+  <a href="/refunds?view=sent&q={{ q | urlencode }}{{ filters_qs }}" class="{{ 'on' if view == 'sent' }}">Emailed</a>
+  <a href="/refunds?view=all&q={{ q | urlencode }}{{ filters_qs }}" class="{{ 'on' if view == 'all' }}">All</a>
+  {% if view == 'stale' %}<a href="/refunds?view=stale&q={{ q | urlencode }}{{ filters_qs }}" class="on" title="Not-yet-emailed rows whose Source Key no longer has a matching row in Refund_Clean">Not in Refund_Clean</a>{% endif %}
   <form method="get" action="/refunds" style="display:inline-block">
     <input type="hidden" name="view" value="{{ view }}">
     <input name="q" value="{{ q }}" placeholder="name, email, community, phone" class="search">
   </form>
   {% if is_superuser %}<a href="/refunds/new">+ Add test entry</a>{% endif %}
 </div>
+<form method="get" action="/refunds" class="actions filters-bar" id="filters-form">
+  <input type="hidden" name="view" value="{{ view }}">
+  <input type="hidden" name="q" value="{{ q }}">
+  <div class="filter-dropdown">
+    <button type="button" class="btn filter-toggle">Filters{% if filters_active %}: {{ filters_active }} active{% endif %} ▾</button>
+    <div class="filter-panel filter-wide" hidden>
+      <div class="filter-grid">
+        {% for key, label, attr in text_filters %}
+        <label class="filter-field">{{ label }}
+          <input type="text" name="{{ key }}" value="{{ f[key] }}" placeholder="contains…"></label>
+        {% endfor %}
+        <label class="filter-field">Submitted from
+          <input type="date" name="dfrom" value="{{ f.dfrom }}" max="{{ f.dto or '' }}"></label>
+        <label class="filter-field">Submitted to
+          <input type="date" name="dto" value="{{ f.dto }}" min="{{ f.dfrom or '' }}"></label>
+      </div>
+      <div class="filter-grid">
+        {% for key, label in multi_filters %}
+        <div class="filter-list">
+          <b>{{ label }}</b>
+          <div class="filter-list-box">
+          {% for o in filter_options[key] %}
+            <label><input type="checkbox" name="{{ key }}" value="{{ o.value }}" {{ 'checked' if o.value in f[key] }}> {{ o.label }} ({{ o.n }})</label>
+          {% endfor %}
+          </div>
+        </div>
+        {% endfor %}
+      </div>
+      <div class="filter-buttons">
+        <button type="submit">Apply filters</button>
+        <a class="btn" href="/refunds?view={{ view }}&q={{ q | urlencode }}">Clear all filters</a>
+        <span class="small mute">All filters you fill in apply together. Leave a list unticked to ignore it.</span>
+      </div>
+    </div>
+  </div>
+  {% if filters_active %}<span class="small mute">Showing {{ total }} row(s) matching {{ filters_active }} filter(s).</span>{% endif %}
+</form>
 <p class="small mute">Every column of the sheet. A–J come from the form and K from the sheet's formula;
   <b>I (Group)</b> can be corrected in place (saved when you click away); <b>N (Trigger)</b> set to <b>Yes</b> sends, exactly as in the sheet.</p>
 {% if is_superuser %}
 <div class="actions">
-  <a class="btn" href="/refunds/export.csv?view={{ view }}&amp;q={{ q | urlencode }}">⬇ Download all ({{ total }}) · CSV</a>
+  <a class="btn" href="/refunds/export.csv?view={{ view }}&amp;q={{ q | urlencode }}{{ filters_qs }}">⬇ Download {{ 'filtered' if filters_active else 'all' }} ({{ total }}) · CSV</a>
 </div>
 {% endif %}
 {% include "_pager.html" %}
@@ -57,7 +94,7 @@
   {% endif %}
   <td>{{ r.amount }}</td>
   <td>{{ r.brand }}</td>
-  <td>{{ r.spare_l }}</td>
+  <td>{% if r.dup_status == 'Duplicate' %}<span class="badge bad" title="{{ r.dup_count }} forms from this email + funnel; this is not the earliest">Duplicate</span>{% else %}{{ r.dup_status }}{% endif %}</td>
   <td>{{ r.spare_m }}</td>
   {% if can_edit %}
   <td>
@@ -68,7 +105,9 @@
 
 This refund was ALREADY EMAILED — the email record moves with it.{% endif %}
 
-It moves to the Duplicate tab and leaves this list. You can restore it from there.')) { this.value = this.dataset.was; return; } } if (this.value.toLowerCase() === 'yes' && !{{ 'true' if r.sent else 'false' }}) { if (!confirm('Approve row {{ r.row }} ({{ r.name }})?\n\nZoho email to {{ r.email }}{% if not r.no_order %}, then tracker row + Doc + finance email from {{ user.email }}{% endif %}.')) { this.value = this.dataset.was; return; } } this.form.submit();"
+It moves to the Duplicate tab and leaves this list. You can restore it from there.')) { this.value = this.dataset.was; return; } } if (this.value.toLowerCase() === 'yes' && !{{ 'true' if r.sent else 'false' }}) { if (!confirm('Approve row {{ r.row }} ({{ r.name }})?\n\nZoho email to {{ r.email }}{% if r.no_order %}
+
+NO ORDER FOUND: the automated "refill the form with the correct email ID" message is sent. No team handoff.{% else %}, then tracker row + Doc + finance email from {{ user.email }}{% endif %}.')) { this.value = this.dataset.was; return; } } this.form.submit();"
               data-was="{{ r.trigger }}">
         <option value="" {{ 'selected' if not r.trigger }}></option>
         {% for o in trigger_options %}<option value="{{ o }}" {{ 'selected' if r.trigger == o }}>{{ o }}</option>{% endfor %}
@@ -92,6 +131,16 @@ It moves to the Duplicate tab and leaves this list. You can restore it from ther
 </div>
 </form>
 {% set base = here %}{% include "_pager.html" %}
+<script>
+// Filters dropdown: one panel, closes on an outside click.
+(function () {
+  var form = document.getElementById('filters-form');
+  if (!form) return;
+  var toggle = form.querySelector('.filter-toggle'), panel = form.querySelector('.filter-panel');
+  toggle.addEventListener('click', function (e) { e.stopPropagation(); panel.hidden = !panel.hidden; });
+  document.addEventListener('click', function (e) { if (!form.contains(e.target)) panel.hidden = true; });
+})();
+</script>
 <script>
 // Bulk checkbox toolbar: select-all, live count, guard against an empty selection.
 (function () {

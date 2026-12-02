@@ -52,7 +52,7 @@
       {% else %}{{ r.community or '—' }}{% endif %}</div>
     <div>J · Amount</div><div>{{ r.amount }}</div>
     <div>K · Brand</div><div>{{ r.brand or '— (the sheet formula found none)' }}</div>
-    <div>L</div><div>{{ r.spare_l }}</div>
+    <div>L · Original / Duplicate</div><div>{{ r.dup_status }}{% if r.dup_count > 1 %} ({{ r.dup_count }} forms from this email + funnel){% endif %}</div>
     <div>M</div><div>{{ r.spare_m }}</div>
     <div>N · Trigger Email</div><div>
       {% if can_edit %}

@@ -249,6 +249,8 @@ class RefundRow:
     # reserved/empty slack on the sheet (HANDOVER.txt §3) and carry nothing.
     spare_l: str = ""
     spare_m: str = ""
+    dup_status: str = ""   # column L: "Original" / "Duplicate" (blank until intake has read the sheet)
+    dup_count: int = 0     # sheet column O: how many forms the same email + funnel has
     moved_at: str = ""   # only set on Duplicate-tab entries
     moved_by: str = ""
 
@@ -304,6 +306,8 @@ def _refund_row(r) -> RefundRow:
         reason=r["reason"], funnel=r["funnel"], funnel_final=r["funnel_final"],
         community=r["community"], amount=r["amount"], trigger=r["trigger_value"],
         sent_at=r["sent_at"], sent_by=r["sent_by"], result=r["result"], handoff=r["handoff"],
+        dup_status=r["dup_status"] if "dup_status" in r.keys() else "",
+        dup_count=r["dup_count"] if "dup_count" in r.keys() else 0,
     )
 
 
@@ -447,7 +451,7 @@ MAIN_HEADERS = [
 REFUND_HEADERS = [
     ("A", "Submitted"), ("B", "Name"), ("C", "Email"), ("D", "Phone"), ("E", "Group (form)"),
     ("F", "Reason"), ("G", "Funnel"), ("H", "Funnel final"), ("I", "Group"), ("J", "Amount"),
-    ("K", "Brand"), ("L", ""), ("M", ""), ("N", "Trigger"), ("O", "Sent"), ("P", "Trigger by"),
+    ("K", "Brand"), ("L", "Original / Duplicate"), ("M", ""), ("N", "Trigger"), ("O", "Sent"), ("P", "Trigger by"),
     ("Q", "Reply status"), ("R", "Team handoff"),
 ]
 
@@ -465,5 +469,5 @@ def ticket_csv_row(t: TicketRow) -> list:
 
 def refund_csv_row(r: RefundRow) -> list:
     return [r.row, r.timestamp, r.name, r.email, r.phone, r.group, r.reason, r.funnel,
-           r.funnel_final, r.community, r.amount, r.brand, r.spare_l, r.spare_m, r.trigger,
+           r.funnel_final, r.community, r.amount, r.brand, r.dup_status, r.spare_m, r.trigger,
            (r.sent_at.splitlines()[0] if r.sent_at else ""), r.sent_by, r.result, r.handoff]
