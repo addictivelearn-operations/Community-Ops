@@ -50,6 +50,8 @@
       </div>
     </div>
   </div>
+  {% if can_edit %}<button type="submit" formmethod="post" formaction="/refunds/refresh-duplicates"
+      title="Re-reads Refund_Clean column O and sets Original / Duplicate on every refund in the app">⟳ Refresh Original / Duplicate</button>{% endif %}
   {% if filters_active %}<span class="small mute">Showing {{ total }} row(s) matching {{ filters_active }} filter(s).</span>{% endif %}
 </form>
 <p class="small mute">Every column of the sheet. A–J come from the form and K from the sheet's formula;

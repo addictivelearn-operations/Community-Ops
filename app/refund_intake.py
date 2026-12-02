@@ -139,6 +139,19 @@ def refresh_dup_status(by_key: dict[str, list]) -> dict:
             "dup_duplicates": sum(1 for v in labels.values() if v[0] == "Duplicate")}
 
 
+def refresh_dup_now() -> dict:
+    """Reads the sheet and fills the Original / Duplicate label on every
+    refund already in the app. Safe to repeat; changes nothing else. Runs
+    shortly after every app start (so a deploy backfills existing rows at
+    once) and from the "Refresh Original / Duplicate" button on Refunds."""
+    if not get_state(REFUNDS_MIGRATED_KEY):
+        return {"skipped": "historical refunds not migrated yet"}
+    out = refresh_dup_status(_index(_read_sheet()))
+    if not out.get("dup_updated") and "dup_duplicates" not in out:
+        out["note"] = "sheet read was empty - nothing changed"
+    return out
+
+
 def run() -> dict:
     """Reads Refund_Clean and inserts rows not already in `refunds`, on or
     after settings.rf_since_iso, then mirrors edits/removals onto the rows

@@ -67,6 +67,13 @@ def _run_refund_intake() -> None:
         log.exception("refund_intake.run() failed")
 
 
+def _run_dup_backfill() -> None:
+    try:
+        log.info("refund_intake.refresh_dup_now(): %s", refund_intake.refresh_dup_now())
+    except Exception:  # noqa: BLE001
+        log.exception("refund_intake.refresh_dup_now() failed")
+
+
 def _run_course_master() -> None:
     try:
         result = course_master.refresh()
@@ -94,6 +101,11 @@ def start() -> BackgroundScheduler:
     _scheduler.add_job(_run_refund_intake, "interval", minutes=settings.rf_sync_interval_minutes,
                        id="refund_intake", replace_existing=True,
                        next_run_time=now + timedelta(minutes=settings.rf_sync_interval_minutes))
+
+    # One-off, 30 s after every start: fills Original / Duplicate on rows
+    # already in the app, without waiting a full interval for the first intake.
+    _scheduler.add_job(_run_dup_backfill, "date", run_date=now + timedelta(seconds=30),
+                       id="dup_backfill", replace_existing=True)
 
     _scheduler.add_job(_run_course_master, CronTrigger(hour=3, minute=0, timezone=settings.tz),
                        id="course_master", replace_existing=True)

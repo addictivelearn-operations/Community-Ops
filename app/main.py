@@ -1040,6 +1040,18 @@ def admin_sync_refunds(u: User = Depends(require_editor)):
     return back("/diagnostics", f"Refund intake: {result}", True)
 
 
+@app.post("/refunds/refresh-duplicates")
+def refunds_refresh_duplicates(u: User = Depends(require_editor)):
+    """Fills / re-checks the Original / Duplicate label (column L) on every
+    refund in the app from the sheet's column O."""
+    try:
+        result = refund_intake.refresh_dup_now()
+    except Exception as e:  # noqa: BLE001 -- a sheet read failure should be shown, not a 500
+        return back("/refunds?view=all", f"Original / Duplicate refresh failed: {e}", False)
+    log_action(u, "refunds_refresh_duplicates", "all refunds", str(result))
+    return back("/refunds?view=all", f"Original / Duplicate refreshed: {result}", True)
+
+
 @app.post("/admin/sync/refunds/resync-unsent")
 def admin_resync_unsent_refunds(u: User = Depends(require_editor)):
     result = refund_intake.resync_unsent()
