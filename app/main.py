@@ -414,11 +414,12 @@ def refunds_list(request: Request, u: User = Depends(require_user)):
 
 
 @app.get("/refunds/export.csv")
-def refunds_export(request: Request, u: User = Depends(require_superuser)):
+def refunds_export(request: Request, u: User = Depends(require_editor)):
     """?scope=page exports just the current page (same slice paginate() would
     show); anything else exports every row matching the current view/search.
-    Superuser only (24 Sep 2026) -- a bulk export of names/emails/phones is
-    more sensitive than viewing the same rows one at a time on screen."""
+    Superuser only from 24 Sep 2026; opened to every editor on 3 Dec 2026 so
+    the agents who work the refunds can download their filtered rows (delete
+    stays superuser-only)."""
     rows, view, _ = _filtered_refunds(request, is_superuser=u.is_superuser)
     rows = _apply_refund_filters(rows, _refund_filters(request))
     if request.query_params.get("scope") == "page":
@@ -429,7 +430,7 @@ def refunds_export(request: Request, u: User = Depends(require_superuser)):
 
 
 @app.post("/refunds/export-selected.csv")
-def refunds_export_selected(ids: list[int] = Form([]), u: User = Depends(require_superuser)):
+def refunds_export_selected(ids: list[int] = Form([]), u: User = Depends(require_editor)):
     if not ids:
         return back("/refunds", "No rows selected to download.", False)
     id_set = set(ids)
