@@ -14,6 +14,7 @@
     {% for o in owners %}<input type="hidden" name="owner" value="{{ o }}">{% endfor %}
     {% for s in statuses %}<input type="hidden" name="status" value="{{ s }}">{% endfor %}
     {% for t in triggers %}<input type="hidden" name="trigger" value="{{ t }}">{% endfor %}
+    {% for k, v in extra_pairs %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}
     <input name="q" value="{{ q }}" placeholder="ticket #, name, email, course, query" class="search">
   </form>
   {% if can_edit %}
@@ -27,48 +28,72 @@
 <form method="get" action="/replies" class="actions filters-bar" id="filters-form">
   <input type="hidden" name="view" value="{{ view }}">
   <input type="hidden" name="q" value="{{ q }}">
-
   <div class="filter-dropdown">
-    <button type="button" class="btn filter-toggle">Ticket owner: {{ owner_summary }} ▾</button>
-    <div class="filter-panel" hidden>
-      <label><input type="checkbox" name="owner" value="__all__" class="filter-all" {{ 'checked' if '__all__' in owners }}> All owners</label>
-      <hr>
-      {% for o in all_owners %}
-      <label><input type="checkbox" name="owner" value="{{ o['value'] }}" class="filter-one" {{ 'checked' if '__all__' in owners or o['value'] in owners }}> {{ o['value'] }} ({{ o['n'] }})</label>
-      {% endfor %}
+    <button type="button" class="btn filter-toggle">Filters{% if extra_active %}: {{ extra_active }} more active{% endif %} ▾</button>
+    <div class="filter-panel filter-wide" hidden>
+      <div class="filter-grid">
+        {% for key, label, attr in text_filters %}
+        <label class="filter-field">{{ label }}
+          <input type="text" name="{{ key }}" value="{{ ef[key] }}" placeholder="contains…"></label>
+        {% endfor %}
+        <label class="filter-field">Ticket date from
+          <input type="date" name="dfrom" value="{{ ef.dfrom }}" max="{{ ef.dto or '' }}"></label>
+        <label class="filter-field">Ticket date to
+          <input type="date" name="dto" value="{{ ef.dto }}" min="{{ ef.dfrom or '' }}"></label>
+      </div>
+      <div class="filter-grid">
+        <div class="filter-list">
+          <b>Ticket owner</b>
+          <div class="filter-list-box" data-group>
+            <label><input type="checkbox" name="owner" value="__all__" class="filter-all" {{ 'checked' if '__all__' in owners }}> All owners</label>
+            {% for o in all_owners %}
+            <label><input type="checkbox" name="owner" value="{{ o['value'] }}" class="filter-one" {{ 'checked' if '__all__' in owners or o['value'] in owners }}> {{ o['value'] }} ({{ o['n'] }})</label>
+            {% endfor %}
+          </div>
+        </div>
+        <div class="filter-list">
+          <b>Zoho status</b>
+          <div class="filter-list-box" data-group>
+            <label><input type="checkbox" name="status" value="__all__" class="filter-all" {{ 'checked' if '__all__' in statuses }}> All statuses</label>
+            {% for s in all_statuses %}
+            <label><input type="checkbox" name="status" value="{{ s['value'] }}" class="filter-one" {{ 'checked' if '__all__' in statuses or s['value'] in statuses }}> {{ s['value'] }} ({{ s['n'] }})</label>
+            {% endfor %}
+          </div>
+        </div>
+        <div class="filter-list">
+          <b>Trigger</b>
+          <div class="filter-list-box" data-group>
+            <label><input type="checkbox" name="trigger" value="__all__" class="filter-all" {{ 'checked' if '__all__' in triggers }}> All triggers</label>
+            {% for t in all_triggers %}
+            <label><input type="checkbox" name="trigger" value="{{ t['value'] }}" class="filter-one" {{ 'checked' if '__all__' in triggers or t['value'] in triggers }}> {{ t['value'] or '(blank)' }} ({{ t['n'] }})</label>
+            {% endfor %}
+          </div>
+        </div>
+        {% for key, label in multi_filters %}
+        <div class="filter-list">
+          <b>{{ label }}</b>
+          <div class="filter-list-box">
+          {% for o in filter_options[key] %}
+            <label><input type="checkbox" name="{{ key }}" value="{{ o.value }}" {{ 'checked' if o.value in ef[key] }}> {{ o.label }} ({{ o.n }})</label>
+          {% endfor %}
+          </div>
+        </div>
+        {% endfor %}
+      </div>
+      <div class="filter-buttons">
+        <button type="submit">Apply filters</button>
+        <a class="btn" href="/replies?view={{ view }}&q={{ q | urlencode }}">Reset to defaults</a>
+        <span class="small mute">All filters apply together. Owner / status / trigger: tick "All" for everything; for Course and Category, leave unticked to ignore.</span>
+      </div>
     </div>
   </div>
-
-  <div class="filter-dropdown">
-    <button type="button" class="btn filter-toggle">Zoho status: {{ status_summary }} ▾</button>
-    <div class="filter-panel" hidden>
-      <label><input type="checkbox" name="status" value="__all__" class="filter-all" {{ 'checked' if '__all__' in statuses }}> All statuses</label>
-      <hr>
-      {% for s in all_statuses %}
-      <label><input type="checkbox" name="status" value="{{ s['value'] }}" class="filter-one" {{ 'checked' if '__all__' in statuses or s['value'] in statuses }}> {{ s['value'] }} ({{ s['n'] }})</label>
-      {% endfor %}
-    </div>
-  </div>
-
-  <div class="filter-dropdown">
-    <button type="button" class="btn filter-toggle">Trigger: {{ trigger_summary }} ▾</button>
-    <div class="filter-panel" hidden>
-      <label><input type="checkbox" name="trigger" value="__all__" class="filter-all" {{ 'checked' if '__all__' in triggers }}> All triggers</label>
-      <hr>
-      {% for t in all_triggers %}
-      <label><input type="checkbox" name="trigger" value="{{ t['value'] }}" class="filter-one" {{ 'checked' if '__all__' in triggers or t['value'] in triggers }}> {{ t['value'] or '(blank)' }} ({{ t['n'] }})</label>
-      {% endfor %}
-    </div>
-  </div>
-
-  <button type="submit">Apply filters</button>
-  <span class="small mute">Owner defaults to "Community Team"; Trigger defaults to everything except "NA".</span>
+  <span class="small mute">Owner: {{ owner_summary }} · Status: {{ status_summary }} · Trigger: {{ trigger_summary }}{% if extra_active %} · +{{ extra_active }} more{% endif %} — {{ total }} row(s)</span>
 </form>
 <p class="small mute">Every column of the sheet is shown; click a row number or name to edit K/L/M and send; the ticket number opens the Zoho conversation in a new tab.
   Choosing <b>Yes</b> in the Trigger column sends immediately, exactly as in the sheet.</p>
-{% if is_superuser %}
+{% if can_edit %}
 <div class="actions">
-  <a class="btn" href="/replies/export.csv?view={{ view }}&amp;q={{ q | urlencode }}{{ filters_qs }}">⬇ Download all ({{ total }}) · CSV</a>
+  <a class="btn" href="/replies/export.csv?view={{ view }}&amp;q={{ q | urlencode }}{{ filters_qs }}">⬇ Download filtered ({{ total }}) · CSV</a>
 </div>
 {% endif %}
 {% include "_pager.html" %}
@@ -78,8 +103,8 @@
 <div class="actions">
   <button type="submit" formaction="/replies/bulk-unassign"
           onclick="return bulkGuard(this) &amp;&amp; confirm('Send the selected ticket(s) back to their department\'s Unassigned pool in Zoho? Same department, same status — only the assignee changes.');">↩ Unassign selected</button>
-  {% if is_superuser %}
   <button type="submit" onclick="return bulkGuard(this)">⬇ Download selected · CSV</button>
+  {% if is_superuser %}
   <button type="submit" formaction="/replies/bulk-delete" class="danger"
           onclick="return bulkGuard(this) &amp;&amp; confirm('Delete the selected row(s)? This cannot be undone.');">🗑 Delete selected</button>
   {% endif %}
@@ -144,46 +169,24 @@
 </form>
 {% set base = here %}{% include "_pager.html" %}
 <script>
-// Owner / Zoho status / Trigger dropdowns: each collapsed by default,
-// opening one closes the others, and within each its own "All ..." checkbox
-// is mutually exclusive with its specific-value checkboxes.
+// One Filters panel. Inside it, the Owner / Zoho status / Trigger lists each
+// have an "All ..." checkbox: checking it ticks every value of that list;
+// ticking any single value drops out of "All" mode.
 (function () {
   var form = document.getElementById('filters-form');
   if (!form) return;
-  var dropdowns = Array.prototype.slice.call(form.querySelectorAll('.filter-dropdown'));
-  function closeAll() {
-    dropdowns.forEach(function (dd) { dd.querySelector('.filter-panel').hidden = true; });
-  }
-  dropdowns.forEach(function (dd) {
-    var toggle = dd.querySelector('.filter-toggle');
-    var panel = dd.querySelector('.filter-panel');
-    if (!toggle || !panel) return;
-    toggle.addEventListener('click', function (e) {
-      e.stopPropagation();
-      var wasHidden = panel.hidden;
-      closeAll();
-      panel.hidden = !wasHidden;
+  var toggle = form.querySelector('.filter-toggle'), panel = form.querySelector('.filter-panel');
+  toggle.addEventListener('click', function (e) { e.stopPropagation(); panel.hidden = !panel.hidden; });
+  document.addEventListener('click', function (e) { if (!form.contains(e.target)) panel.hidden = true; });
+  form.querySelectorAll('[data-group]').forEach(function (grp) {
+    var allBox = grp.querySelector('.filter-all');
+    var ones = function () { return grp.querySelectorAll('.filter-one'); };
+    if (allBox) allBox.addEventListener('change', function () {
+      ones().forEach(function (b) { b.checked = allBox.checked; });
     });
-    // Excel-style "(Select All)": checking/unchecking it sets every specific
-    // value to match (so "All" checked ALSO shows every value checked, not
-    // just the "All" box, to avoid the "is this really everything?" doubt);
-    // manually toggling any one specific value always drops out of "All"
-    // mode, since the selection is no longer "everything" once one differs.
-    var allBox = dd.querySelector('.filter-all');
-    var oneBoxes = function () { return dd.querySelectorAll('.filter-one'); };
-    if (allBox) {
-      allBox.addEventListener('change', function () {
-        oneBoxes().forEach(function (b) { b.checked = allBox.checked; });
-      });
-    }
-    oneBoxes().forEach(function (b) {
-      b.addEventListener('change', function () {
-        if (allBox) allBox.checked = false;
-      });
+    ones().forEach(function (b) {
+      b.addEventListener('change', function () { if (allBox) allBox.checked = false; });
     });
-  });
-  document.addEventListener('click', function (e) {
-    if (!form.contains(e.target)) closeAll();
   });
 })();
 // Bulk checkbox toolbar: select-all, live count, guard against an empty selection.

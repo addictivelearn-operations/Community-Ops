@@ -670,19 +670,99 @@ def _filtered_tickets(request: Request) -> dict:
     if ALL_VALUES not in triggers:
         trigger_set = set(triggers)
         rows = [t for t in rows if t.trigger in trigger_set]
+    ef = _ticket_extra_filters(request)
+    rows = _apply_ticket_extra_filters(rows, ef)
     if q:
         rows = [t for t in rows if q in (t.ticket + " " + t.name + " " + t.email + " " + t.course + " " + t.requirement).lower()]
     rows.reverse()
-    return {"rows": rows, "view": view, "q": q,
+    return {"rows": rows, "view": view, "q": q, "ef": ef,
            "owners": owners, "all_owners": all_owners,
            "statuses": statuses, "all_statuses": all_statuses,
            "triggers": triggers, "all_triggers": all_triggers}
 
 
-def _filters_qs(owners: list[str], statuses: list[str], triggers: list[str]) -> str:
+
+# Extra Ticket-replies filters (4 Dec 2026), added to the Owner / Zoho status /
+# Trigger ones inside the same Filters panel as on Refunds: text boxes for
+# ticket no. / name / email / phone, a Ticket date from-to range, and
+# tick-lists for Course and Category (nothing ticked = no restriction).
+TICKET_TEXT_FILTERS = [("f_ticket", "Ticket no.", "ticket"), ("f_name", "Learner name", "name"),
+                       ("f_email", "Email", "email"), ("f_phone", "Phone / contact number", "phone")]
+TICKET_MULTI_FILTERS = [("fcourse", "Course"), ("fcat", "Category")]
+
+
+def _ticket_extra_filters(request: Request) -> dict:
+    qp = request.query_params
+    f = {key: qp.get(key, "").strip() for key, _l, _a in TICKET_TEXT_FILTERS}
+    f["dfrom"] = qp.get("dfrom", "").strip()
+    f["dto"] = qp.get("dto", "").strip()
+    for key, _label in TICKET_MULTI_FILTERS:
+        f[key] = list(qp.getlist(key))
+    return f
+
+
+def _ticket_extra_pairs(f: dict) -> list[tuple[str, str]]:
+    """(name, value) for every extra filter that is filled in -- the single
+    source for both the page-link query string and the search box's hidden
+    inputs."""
+    pairs = [(k, f[k]) for k, _l, _a in TICKET_TEXT_FILTERS if f[k]]
+    pairs += [(k, f[k]) for k in ("dfrom", "dto") if f[k]]
+    for k, _label in TICKET_MULTI_FILTERS:
+        pairs += [(k, v) for v in f[k]]
+    return pairs
+
+
+def _ticket_day(t):
+    """Ticket date as a date, from the "dd/mm/yyyy hh:mm:ss" display text."""
+    try:
+        return datetime.strptime(t.created.strip()[:10], "%d/%m/%Y").date()
+    except ValueError:
+        return None
+
+
+def _ticket_field(t, key: str) -> str:
+    return {"fcourse": t.course, "fcat": t.category}[key]
+
+
+def _apply_ticket_extra_filters(rows: list, f: dict) -> list:
+    for key, _label, attr in TICKET_TEXT_FILTERS:
+        needle = f[key].lower().lstrip("#")
+        if needle:
+            rows = [t for t in rows if needle in str(getattr(t, attr)).lower()]
+    bounds = []
+    for key in ("dfrom", "dto"):
+        try:
+            bounds.append(date.fromisoformat(f[key]) if f[key] else None)
+        except ValueError:
+            bounds.append(None)
+    lo, hi = bounds
+    if lo or hi:
+        rows = [t for t in rows if (d := _ticket_day(t)) and (not lo or d >= lo) and (not hi or d <= hi)]
+    for key, _label in TICKET_MULTI_FILTERS:
+        if f[key]:
+            wanted = {("" if v == BLANK_VALUE else v) for v in f[key]}
+            rows = [t for t in rows if _ticket_field(t, key) in wanted]
+    return rows
+
+
+def _ticket_filter_options() -> dict:
+    all_rows = load_tickets()
+    out = {}
+    for key, _label in TICKET_MULTI_FILTERS:
+        counts: dict[str, int] = {}
+        for t in all_rows:
+            v = _ticket_field(t, key)
+            counts[v] = counts.get(v, 0) + 1
+        out[key] = [{"value": (v or BLANK_VALUE), "label": (v or "(blank)"), "n": n}
+                    for v, n in sorted(counts.items(), key=lambda kv: (kv[0] == "", kv[0].lower()))]
+    return out
+
+
+def _filters_qs(owners: list[str], statuses: list[str], triggers: list[str], extra: list | None = None) -> str:
     parts = [f"&owner={quote(o)}" for o in owners]
     parts += [f"&status={quote(s)}" for s in statuses]
     parts += [f"&trigger={quote(t)}" for t in triggers]
+    parts += [f"&{k}={quote(v)}" for k, v in (extra or [])]
     return "".join(parts)
 
 
@@ -706,8 +786,15 @@ def _filter_summary(selected: list[str], all_values: list[str], all_label: str) 
 @app.get("/replies", response_class=HTMLResponse)
 def replies_list(request: Request, u: User = Depends(require_user)):
     ft = _filtered_tickets(request)
-    filters_qs = _filters_qs(ft["owners"], ft["statuses"], ft["triggers"])
+    pairs = _ticket_extra_pairs(ft["ef"])
+    filters_qs = _filters_qs(ft["owners"], ft["statuses"], ft["triggers"], pairs)
     return render(request, "replies.html", view=ft["view"], q=ft["q"],
+                  ef=ft["ef"], extra_pairs=pairs, extra_active=len(pairs) and (
+                      sum(1 for k, _l, _a in TICKET_TEXT_FILTERS if ft["ef"][k])
+                      + (1 if (ft["ef"]["dfrom"] or ft["ef"]["dto"]) else 0)
+                      + sum(1 for k, _l in TICKET_MULTI_FILTERS if ft["ef"][k])),
+                  text_filters=TICKET_TEXT_FILTERS, multi_filters=TICKET_MULTI_FILTERS,
+                  filter_options=_ticket_filter_options(), blank_value=BLANK_VALUE,
                   owners=ft["owners"], all_owners=ft["all_owners"],
                   owner_summary=_filter_summary(ft["owners"], [r["value"] for r in ft["all_owners"]], "All owners"),
                   statuses=ft["statuses"], all_statuses=ft["all_statuses"],
@@ -720,12 +807,12 @@ def replies_list(request: Request, u: User = Depends(require_user)):
 
 
 @app.get("/replies/export.csv")
-def replies_export(request: Request, u: User = Depends(require_superuser)):
+def replies_export(request: Request, u: User = Depends(require_editor)):
     """?scope=page exports just the current page (same slice paginate() would
     show); anything else exports every row matching the current view/search/
-    owner/status/trigger. Superuser only (24 Sep 2026) -- a bulk export of
-    names/emails/phones is more sensitive than viewing the same rows one at
-    a time on screen."""
+    owner/status/trigger/extra filters. Superuser only from 24 Sep 2026;
+    opened to every editor (the agents) on 4 Dec 2026 -- delete stays
+    superuser-only."""
     ft = _filtered_tickets(request)
     rows = ft["rows"]
     if request.query_params.get("scope") == "page":
@@ -736,7 +823,7 @@ def replies_export(request: Request, u: User = Depends(require_superuser)):
 
 
 @app.post("/replies/export-selected.csv")
-def replies_export_selected(ids: list[int] = Form([]), u: User = Depends(require_superuser)):
+def replies_export_selected(ids: list[int] = Form([]), u: User = Depends(require_editor)):
     if not ids:
         return back("/replies", "No rows selected to download.", False)
     id_set = set(ids)
