@@ -380,7 +380,7 @@ class Settings:
     # ZOHO_SHEET_REFRESH_TOKEN is set, otherwise the old Google sheet.
     rf_source: str = _get("RF_SOURCE", "").lower()
     rf_zoho_sheet_id: str = _get("RF_ZOHO_SHEET_ID", "njl0ha56f0a84f9f44e7dbc995611ef71f9bf")
-    rf_since_iso: str = _get("RF_SINCE_ISO", "2026-08-01T00:00:00")
+    rf_since_iso: str = _get("RF_SINCE_ISO", "2026-09-01T00:00:00")
     # Most not-yet-emailed rows the automatic refund intake will remove in one
     # run for no longer being in Refund_Clean; past this it removes none and
     # warns instead (a bad/partial sheet read must never wipe rows).

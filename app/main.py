@@ -1154,22 +1154,20 @@ def admin_test_refund_source(u: User = Depends(require_editor)):
         return back("/diagnostics", f"Refund sheet test failed: {e}", False)
 
 
-@app.post("/admin/refunds/mark-august-handled")
-def admin_mark_august_handled(u: User = Depends(require_editor)):
-    """One-off (7 Dec 2026): the 18 August entries imported late were already
-    handled by hand. Sets Trigger = Yes, Sent = "Previous entries", Reply
-    status = "Email sent" on every UNSENT refund submitted before 1 Sep 2026
-    with no trigger yet, so they show as already-sent. Writes straight to the
-    database -- no email, no handoff, no Zoho call. Idempotent."""
+@app.post("/admin/refunds/delete-august")
+def admin_delete_august(u: User = Depends(require_superuser)):
+    """One-off (7 Dec 2026): removes the 18 August entries (submitted before
+    1 Sep 2026, never sent, no trigger) that were imported by mistake. Needs
+    the intake start date to be back at 1 Sep, otherwise intake re-imports
+    them. Idempotent."""
     cutoff = datetime(2026, 9, 1, tzinfo=settings.tz).isoformat()
     with get_conn() as c:
-        ids = [r["id"] for r in c.execute(
-            "SELECT id FROM refunds WHERE sent_at='' AND trigger_value='' AND timestamp_at < ?", (cutoff,))]
-        for i in ids:
-            c.execute("UPDATE refunds SET trigger_value='Yes', sent_at='Previous entries', "
-                      "result='Email sent' WHERE id=?", (i,))
-    log_action(u, "refunds_mark_august_handled", f"{len(ids)} rows", f"rows {ids}")
-    return back("/diagnostics", f"Marked {len(ids)} August refund(s) as previously handled (no email sent): rows {ids}", True)
+        rows = [(r["id"], r["name"], r["email"]) for r in c.execute(
+            "SELECT id, name, email FROM refunds WHERE sent_at='' AND trigger_value='' AND timestamp_at < ?",
+            (cutoff,))]
+    done = [r for r in rows if delete_refund(r[0])]
+    log_action(u, "refunds_delete_august", f"{len(done)} rows", "; ".join(f"{i} {n} <{e}>" for i, n, e in done))
+    return back("/diagnostics", f"Deleted {len(done)} August refund(s): rows {[d[0] for d in done]}", True)
 
 
 @app.post("/admin/sync/refunds/resync-unsent")
