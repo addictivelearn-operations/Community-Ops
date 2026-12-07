@@ -29,15 +29,21 @@ class ZohoSheetError(Exception):
     pass
 
 
+def _client() -> tuple:
+    """Sheet-specific client (new account) if set, else the Desk client."""
+    return (settings.zoho_sheet_client_id or settings.zoho_client_id,
+            settings.zoho_sheet_client_secret or settings.zoho_client_secret)
+
+
 def configured() -> bool:
-    return bool(settings.zoho_client_id and settings.zoho_client_secret and settings.zoho_sheet_refresh_token)
+    return bool(_client()[0] and _client()[1] and settings.zoho_sheet_refresh_token)
 
 
 def _access_token() -> str:
     if _token["value"] and time.time() < _token["expires"]:
         return _token["value"]
     data = urllib.parse.urlencode({
-        "client_id": settings.zoho_client_id, "client_secret": settings.zoho_client_secret,
+        "client_id": _client()[0], "client_secret": _client()[1],
         "refresh_token": settings.zoho_sheet_refresh_token, "grant_type": "refresh_token"}).encode()
     try:
         with urllib.request.urlopen(urllib.request.Request(

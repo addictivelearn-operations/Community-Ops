@@ -214,6 +214,8 @@ class Settings:
     # with its own refresh token (scope ZohoSheet.dataAPI.READ) -- the Desk
     # token above cannot read Zoho Sheet.
     zoho_sheet_refresh_token: str = _get("ZOHO_SHEET_REFRESH_TOKEN")
+    zoho_sheet_client_id: str = _get("ZOHO_SHEET_CLIENT_ID")
+    zoho_sheet_client_secret: str = _get("ZOHO_SHEET_CLIENT_SECRET")
     zoho_org_id: str = _get("ZOHO_ORG_ID", "60013446135")
     zoho_dc: str = _get("ZOHO_DC", "in")
 
