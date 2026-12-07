@@ -222,7 +222,10 @@ def run() -> dict:
     existing_keys = {r.key for r in load_refunds()} | duplicate_keys()
 
     inserted = 0
+    to_duplicates = 0
     skipped_old = 0
+    by_key = _index(values)
+    labels = dup_labels(by_key)
     with get_conn() as c:
         for row in values:
             ts_dt = _row_when(row)
@@ -239,27 +242,38 @@ def run() -> dict:
                 continue
             existing_keys.add(key)  # guards duplicates within this same batch too
 
+            vals = (ts_dt.isoformat(), cell(row, 2), email, cell(row, 4), cell(row, 5),
+                    cell(row, 6), cell(row, 7), cell(row, 8), cell(row, 9), cell(row, 10))
+            if labels.get(key, ("Original", 0))[0] == "Duplicate":
+                # (7 Dec 2026) a NEW later entry of the same email + funnel goes
+                # straight to the Duplicate tab; the earliest one stays on
+                # Refunds. Rows already in the app are never moved.
+                c.execute(
+                    """INSERT INTO duplicate_refunds
+                       (timestamp_at, name, email, phone, group_name, reason, funnel,
+                        funnel_final, community, amount, moved_at, moved_by)
+                       VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    vals + (datetime.now(settings.tz).isoformat(), "system: refund intake"))
+                to_duplicates += 1
+                continue
             c.execute(
                 """INSERT INTO refunds
                    (timestamp_at, name, email, phone, group_name, reason, funnel,
                     funnel_final, community, amount)
-                   VALUES (?,?,?,?,?,?,?,?,?,?)""",
-                (ts_dt.isoformat(), cell(row, 2), email, cell(row, 4), cell(row, 5),
-                 cell(row, 6), cell(row, 7), cell(row, 8), cell(row, 9), cell(row, 10)))
+                   VALUES (?,?,?,?,?,?,?,?,?,?)""", vals)
             inserted += 1
 
-    by_key = _index(values)
     mirrored = mirror_unsent(by_key, prune=True, cutoff=cutoff)
     dup = refresh_dup_status(by_key)
 
-    if inserted or mirrored.get("updated") or mirrored.get("removed"):
+    if inserted or to_duplicates or mirrored.get("updated") or mirrored.get("removed"):
         try:
             from . import tracker_app
             tracker_app.nudge(f"refund intake: {inserted} new, {mirrored.get('updated', 0)} updated, "
                               f"{mirrored.get('removed', 0)} removed")
         except Exception:  # noqa: BLE001
             pass
-    return {"inserted": inserted, "skipped_old": skipped_old,
+    return {"inserted": inserted, "to_duplicate_tab": to_duplicates, "skipped_old": skipped_old,
             "updated": mirrored.get("updated", 0), "removed": mirrored.get("removed", 0),
             "dup_updated": dup.get("dup_updated", 0),
             **({"removal_blocked": mirrored["removal_blocked"]} if mirrored.get("removal_blocked") else {})}
