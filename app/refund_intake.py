@@ -22,6 +22,7 @@ longer has is removed. A row that has been emailed is never touched.
 
 from datetime import datetime
 
+from . import zoho_sheet
 from .config import settings
 from .db import get_conn, get_state
 from .google import GoogleClient
@@ -29,6 +30,7 @@ from .legacy_sheets import cell, col_letter, serial_to_dt
 from .migrate import REFUNDS_MIGRATED_KEY
 from .store import delete_refund, duplicate_keys, load_refunds
 
+NOTE_KEY_COL = 14     # N: "<epoch ms>|<email lower>|<phone>" -- the row's stable id, written by the sheet itself
 SOURCE_LAST_COL = 15  # A..O -- A..J are the form, O is "Same Email + Funnel Count" (read for column L only)
 DUP_COUNT_COL = 15    # O
 
@@ -40,20 +42,63 @@ def _row_key(timestamp_ms: int | None, timestamp_text: str, email: str) -> str:
     return f"{ts}|{email.strip().lower()}"
 
 
-def _sheet_datetime(row: list) -> datetime | None:
-    ts_raw = row[0] if len(row) > 0 else ""
-    if not ts_raw:
+_DT_FORMATS = ("%d/%m/%Y %I:%M:%S %p", "%d/%m/%Y %I:%M %p", "%d/%m/%Y %H:%M:%S", "%d/%m/%Y %H:%M", "%d/%m/%Y")
+
+
+def parse_sheet_datetime(v) -> datetime | None:
+    """A timestamp cell, whatever the sheet hands over: a serial number (the
+    old Google sheet), or text such as "5/12/2026 11:21:56 PM" (Zoho Sheet --
+    day first: 5/12/2026 is 5 December 2026), "20/8/2026 17:16" or ISO."""
+    if v is None or v == "":
         return None
-    ts_dt = serial_to_dt(ts_raw)
-    if ts_dt is None:
+    d = serial_to_dt(v)
+    if d is not None:
+        return d
+    t = str(v).strip()
+    try:  # a number that arrived as text
+        f = float(t)
+        if f > 20000:
+            return serial_to_dt(f)
+    except ValueError:
+        pass
+    for fmt in _DT_FORMATS:
         try:
-            ts_dt = datetime.fromisoformat(str(ts_raw)).replace(tzinfo=settings.tz)
+            return datetime.strptime(t.upper() if "%p" in fmt else t, fmt).replace(tzinfo=settings.tz)
         except ValueError:
-            return None
-    return ts_dt
+            continue
+    try:
+        return datetime.fromisoformat(t).replace(tzinfo=settings.tz)
+    except ValueError:
+        return None
+
+
+def _sheet_datetime(row: list) -> datetime | None:
+    return parse_sheet_datetime(row[0] if len(row) > 0 else "")
+
+
+def _note_ms(row: list) -> int | None:
+    """Epoch ms from column N when it is a well-formed "<ms>|<email>|..." whose
+    email is this row's email -- the same number the app has always used as
+    the first half of a refund's Source Key, so a row keeps its identity even
+    when the sheet shows its timestamp without seconds."""
+    parts = cell(row, NOTE_KEY_COL).split("|")
+    if len(parts) >= 2 and parts[0].isdigit() and parts[1].strip().lower() == cell(row, 3).lower():
+        return int(parts[0])
+    return None
+
+
+def _row_when(row: list) -> datetime | None:
+    """The row's moment: column N's exact ms if present (identity!), else the
+    timestamp in column A."""
+    ms = _note_ms(row)
+    if ms is not None:
+        return datetime.fromtimestamp(ms / 1000, settings.tz)
+    return _sheet_datetime(row)
 
 
 def _read_sheet() -> list[list]:
+    if settings.rf_use_zoho:
+        return zoho_sheet.values(settings.rf_zoho_sheet_id, settings.rf_source_tab, 2, SOURCE_LAST_COL)
     g = GoogleClient(settings.sync_service_account_email)
     return g.sheet_values(settings.rf_source_sheet_id, settings.rf_source_tab,
                           f"A2:{col_letter(SOURCE_LAST_COL)}") or []
@@ -63,10 +108,10 @@ def _index(values: list[list]) -> dict[str, list]:
     """Source Key -> sheet row, for every row with a readable timestamp."""
     by_key: dict[str, list] = {}
     for row in values:
-        ts_dt = _sheet_datetime(row)
+        ts_dt = _row_when(row)
         if ts_dt is None:
             continue
-        by_key[_row_key(int(ts_dt.timestamp() * 1000), ts_dt.isoformat(), cell(row, 3))] = row
+        by_key[_row_key(round(ts_dt.timestamp() * 1000), ts_dt.isoformat(), cell(row, 3))] = row
     return by_key
 
 
@@ -106,8 +151,8 @@ def dup_labels(by_key: dict[str, list]) -> dict[str, tuple[str, int]]:
     case-insensitive), which matches column O on every row checked."""
     groups: dict[tuple[str, str], list[tuple[int, str]]] = {}
     for key, row in by_key.items():
-        ts_dt = _sheet_datetime(row)
-        ms = int(ts_dt.timestamp() * 1000) if ts_dt else 0
+        ts_dt = _row_when(row)
+        ms = round(ts_dt.timestamp() * 1000) if ts_dt else 0
         groups.setdefault((cell(row, 3).lower(), cell(row, 8).lower()), []).append((ms, key))
     out: dict[str, tuple[str, int]] = {}
     for members in groups.values():
@@ -180,7 +225,7 @@ def run() -> dict:
     skipped_old = 0
     with get_conn() as c:
         for row in values:
-            ts_dt = _sheet_datetime(row)
+            ts_dt = _row_when(row)
             if ts_dt is None:
                 continue
             if ts_dt < cutoff:
@@ -188,7 +233,7 @@ def run() -> dict:
                 continue
 
             email = cell(row, 3)
-            ts_ms = int(ts_dt.timestamp() * 1000)
+            ts_ms = round(ts_dt.timestamp() * 1000)
             key = _row_key(ts_ms, ts_dt.isoformat(), email)
             if key in existing_keys:
                 continue

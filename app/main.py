@@ -1140,6 +1140,20 @@ def refunds_refresh_duplicates(u: User = Depends(require_editor)):
     return back("/refunds?view=all", f"Original / Duplicate refreshed: {result}", True)
 
 
+@app.post("/admin/sync/refunds/test-source")
+def admin_test_refund_source(u: User = Depends(require_editor)):
+    """Read-only check of the refund source sheet (Zoho or Google)."""
+    try:
+        if settings.rf_use_zoho:
+            from . import zoho_sheet
+            res = zoho_sheet.probe(settings.rf_zoho_sheet_id, settings.rf_source_tab)
+            return back("/diagnostics", f"Zoho Sheet OK: {res}", True)
+        rows = refund_intake._read_sheet()
+        return back("/diagnostics", f"Google Sheet OK: {len(rows)} rows read", True)
+    except Exception as e:  # noqa: BLE001
+        return back("/diagnostics", f"Refund sheet test failed: {e}", False)
+
+
 @app.post("/admin/sync/refunds/resync-unsent")
 def admin_resync_unsent_refunds(u: User = Depends(require_editor)):
     result = refund_intake.resync_unsent()

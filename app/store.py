@@ -297,7 +297,7 @@ def _refund_row(r) -> RefundRow:
     ms = None
     if ts_iso:
         try:
-            ms = int(datetime.fromisoformat(ts_iso).timestamp() * 1000)
+            ms = round(datetime.fromisoformat(ts_iso).timestamp() * 1000)
         except ValueError:
             ms = None
     return RefundRow(

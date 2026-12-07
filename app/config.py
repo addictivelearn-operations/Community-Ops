@@ -210,6 +210,10 @@ class Settings:
     zoho_client_id: str = _get("ZOHO_CLIENT_ID")
     zoho_client_secret: str = _get("ZOHO_CLIENT_SECRET")
     zoho_refresh_token: str = _get("ZOHO_REFRESH_TOKEN")
+    # Refund form moved to Zoho (Dec 2026): refund intake reads the Zoho Sheet
+    # with its own refresh token (scope ZohoSheet.dataAPI.READ) -- the Desk
+    # token above cannot read Zoho Sheet.
+    zoho_sheet_refresh_token: str = _get("ZOHO_SHEET_REFRESH_TOKEN")
     zoho_org_id: str = _get("ZOHO_ORG_ID", "60013446135")
     zoho_dc: str = _get("ZOHO_DC", "in")
 
@@ -370,6 +374,10 @@ class Settings:
     # --- Refund intake (port of RF_01_Sync.gs) -----------------------------------
     rf_source_sheet_id: str = _get("RF_SOURCE_SHEET_ID", "1WfKaoIbJGMMLBsHq981DrW85Iz1W1Q7gfeSdqwX8xhU")
     rf_source_tab: str = _get("RF_SOURCE_TAB", "Refund_Clean")
+    # "zoho" or "google". Left blank it follows the token: Zoho as soon as
+    # ZOHO_SHEET_REFRESH_TOKEN is set, otherwise the old Google sheet.
+    rf_source: str = _get("RF_SOURCE", "").lower()
+    rf_zoho_sheet_id: str = _get("RF_ZOHO_SHEET_ID", "njl0ha56f0a84f9f44e7dbc995611ef71f9bf")
     rf_since_iso: str = _get("RF_SINCE_ISO", "2026-09-01T00:00:00")
     # Most not-yet-emailed rows the automatic refund intake will remove in one
     # run for no longer being in Refund_Clean; past this it removes none and
@@ -386,6 +394,16 @@ class Settings:
     @property
     def zoho_accounts(self) -> str:
         return f"https://accounts.zoho.{self.zoho_dc}"
+
+    @property
+    def zoho_sheet_base(self) -> str:
+        return f"https://sheet.zoho.{self.zoho_dc}/api/v2"
+
+    @property
+    def rf_use_zoho(self) -> bool:
+        if self.rf_source in ("zoho", "google"):
+            return self.rf_source == "zoho"
+        return bool(self.zoho_sheet_refresh_token)
 
     @property
     def zoho_desk_base(self) -> str:
